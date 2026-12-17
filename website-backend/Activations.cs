@@ -44,13 +44,13 @@ public static class Activations
         if (!string.IsNullOrWhiteSpace(request.PrivateKey))
         {
             // a lambda of their own, which the key proves
-            var lambda = await Platform.ReadAsync(request.PrivateKey.Trim());
+            var lambda = await LambdaApi.ReadAsync(request.PrivateKey.Trim());
 
             (privateKey, publicKey, address) = (request.PrivateKey.Trim(), lambda.PublicKey, lambda.Address);
         }
         else
         {
-            var lambda = await Platform.CreateAsync(new NewLambda(request.PublicKey, request.AcceptedTerms));
+            var lambda = await LambdaApi.CreateAsync(new NewLambda(request.PublicKey, request.AcceptedTerms));
 
             (privateKey, publicKey, address) = (lambda.PrivateKey, lambda.PublicKey, lambda.Address);
         }
@@ -76,7 +76,7 @@ public static class Activations
 
         Console.WriteLine($"Activated {repository} for lambda {publicKey}");
 
-        return new Activated(repository, publicKey, address, Platform.EditorOf(privateKey), code);
+        return new Activated(repository, publicKey, address, LambdaApi.EditorOf(privateKey), code);
     }
 
     public static async Task<Grant> ExchangeAsync(ExchangeRequest request)
@@ -145,8 +145,6 @@ public static class Activations
         return new Grant(Open(row.Sealed, row.PublicKey), row.PublicKey, $"https://{row.PublicKey}.genhttp.run/", run.Repository);
     }
 
-    #region Storage
-
     private sealed record Row(long Id, string Repository, string PublicKey, string Sealed, string Created, string RepositoryId);
 
     private static Row Find(SqliteConnection connection, string where, params (string Name, string Value)[] values)
@@ -208,10 +206,6 @@ public static class Activations
 
         command.ExecuteNonQuery();
     }
-
-    #endregion
-
-    #region Codes and keys
 
     private const string Site = "https://pages.genhttp.run/";
 
@@ -290,6 +284,4 @@ public static class Activations
     }
 
     private static ProviderException Refused(string message) => new(ResponseStatus.Forbidden, message);
-
-    #endregion
 }

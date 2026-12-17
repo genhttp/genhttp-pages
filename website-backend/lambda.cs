@@ -24,7 +24,7 @@ using (var connection = Database.GetConnection())
 }
 
 var api = Inline.Create()
-                .Get("keys/:key", (string key) => Platform.CheckAsync(key))
+                .Get("keys/:key", (string key) => LambdaApi.CheckAsync(key))
                 .Post("activations", (ActivationRequest request) => Activations.ActivateAsync(request))
                 .Post("oidc/key", (ExchangeRequest request) => Activations.ExchangeAsync(request));
 

@@ -76,27 +76,25 @@ public sealed class PagesManifest
             return manifest;
         }
 
-        using var document = JsonDocument.Parse(Resources.ReadText(Name));
+        var root = Serializer.Json.Parse(Resources.ReadText(Name));
 
-        var root = document.RootElement;
-
-        if (root.TryGetProperty("files", out var files))
+        if (root["files"] is { IsObject: true } files)
         {
-            foreach (var file in files.EnumerateObject())
+            foreach (var (path, file) in files.Properties)
             {
                 // [stored, tag]
-                var stored = file.Value[0].GetString();
-                var tag = file.Value[1].GetString();
+                var stored = file[0]?.AsString();
+                var tag = file[1]?.AsString();
 
-                manifest.Files[file.Name] = new PagesEntry(stored, tag);
+                manifest.Files[path] = new PagesEntry(stored, tag);
             }
         }
 
-        if (root.TryGetProperty("basePaths", out var bases))
+        if (root["basePaths"] is { IsArray: true } bases)
         {
-            foreach (var basePath in bases.EnumerateArray())
+            foreach (var basePath in bases.Items)
             {
-                var trimmed = basePath.GetString()?.Trim('/');
+                var trimmed = basePath.AsString()?.Trim('/');
 
                 if (!string.IsNullOrEmpty(trimmed))
                 {
@@ -105,22 +103,22 @@ public sealed class PagesManifest
             }
         }
 
-        if (root.TryGetProperty("headers", out var headers))
+        if (root["headers"] is { IsObject: true } headers)
         {
-            foreach (var header in headers.EnumerateObject())
+            foreach (var (name, value) in headers.Properties)
             {
-                manifest.Headers.Add((header.Name, header.Value.GetString() ?? string.Empty));
+                manifest.Headers.Add((name, value.AsString() ?? string.Empty));
             }
         }
 
-        if (root.TryGetProperty("folderRedirects", out var folders))
+        if (root["folderRedirects"]?.AsBoolean() is bool folders)
         {
-            manifest.Folders = folders.GetBoolean();
+            manifest.Folders = folders;
         }
 
-        if (root.TryGetProperty("htmlExtensions", out var html))
+        if (root["htmlExtensions"]?.AsBoolean() is bool html)
         {
-            manifest.HtmlExtensions = html.GetBoolean();
+            manifest.HtmlExtensions = html;
         }
 
         return manifest;
@@ -344,8 +342,6 @@ public sealed class PagesHandler(PagesManifest manifest) : IHandler
         return slash < 0 ? requested : requested[(slash + 1)..];
     }
 
-    #region Content types
-
     private static ContentType TypeOf(string name)
     {
         var slash = name.LastIndexOf('/');
@@ -388,8 +384,6 @@ public sealed class PagesHandler(PagesManifest manifest) : IHandler
         ["glb"] = "model/gltf-binary", ["gltf"] = "model/gltf+json",
         ["pem"] = "application/x-pem-file", ["asc"] = "text/plain" + Utf8, ["sig"] = "application/pgp-signature",
     };
-
-    #endregion
 
     private const string NotFoundPage = """
         <!DOCTYPE html>

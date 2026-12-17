@@ -44,14 +44,13 @@ public static class GitHubTokens
 
         string kid;
 
-        using (var header = JsonDocument.Parse(Decode(parts[0])))
-        {
-            kid = Text(header.RootElement, "kid");
+        var header = Parse(Decode(parts[0]));
 
-            if (Text(header.RootElement, "alg") != "RS256" || kid == null)
-            {
-                throw Refused("The token is not signed the way GitHub signs.");
-            }
+        kid = Text(header, "kid");
+
+        if (Text(header, "alg") != "RS256" || kid == null)
+        {
+            throw Refused("The token is not signed the way GitHub signs.");
         }
 
         var key = await KeyAsync(kid) ?? throw Refused("The token is not signed by GitHub.");
@@ -68,9 +67,7 @@ public static class GitHubTokens
             }
         }
 
-        using var payload = JsonDocument.Parse(Decode(parts[1]));
-
-        var claims = payload.RootElement;
+        var claims = Parse(Decode(parts[1]));
 
         if (Text(claims, "iss") != Issuer)
         {
@@ -84,12 +81,12 @@ public static class GitHubTokens
 
         var now = DateTimeOffset.UtcNow;
 
-        if (!claims.TryGetProperty("exp", out var exp) || DateTimeOffset.FromUnixTimeSeconds(exp.GetInt64()) < now - Skew)
+        if (claims["exp"]?.AsInt64() is not long exp || DateTimeOffset.FromUnixTimeSeconds(exp) < now - Skew)
         {
             throw Refused("The token has expired.");
         }
 
-        if (claims.TryGetProperty("nbf", out var nbf) && DateTimeOffset.FromUnixTimeSeconds(nbf.GetInt64()) > now + Skew)
+        if (claims["nbf"] is { } nbf && (nbf.AsInt64() is not long notBefore || DateTimeOffset.FromUnixTimeSeconds(notBefore) > now + Skew))
         {
             throw Refused("The token is not valid yet.");
         }
@@ -106,19 +103,21 @@ public static class GitHubTokens
         return new GitHubRun(repository, repositoryId, ownerId, Text(claims, "ref"), Text(claims, "workflow"));
     }
 
-    private static bool ForUs(JsonElement claims)
+    private static bool ForUs(JsonData claims)
     {
-        if (!claims.TryGetProperty("aud", out var aud))
+        var aud = claims["aud"];
+
+        if (aud == null)
         {
             return false;
         }
 
-        if (aud.ValueKind == JsonValueKind.String)
+        if (aud.Kind == JsonDataKind.String)
         {
-            return aud.GetString() == Audience;
+            return aud.AsString() == Audience;
         }
 
-        return aud.ValueKind == JsonValueKind.Array && aud.EnumerateArray().Any(a => a.GetString() == Audience);
+        return aud.IsArray && aud.Items.Any(a => a.AsString() == Audience);
     }
 
     /// <summary>
@@ -155,13 +154,13 @@ public static class GitHubTokens
     {
         var text = await Client.GetStringAsync(Issuer + "/.well-known/jwks");
 
-        using var document = JsonDocument.Parse(text);
+        var document = Serializer.Json.Parse(text);
 
         var keys = new Dictionary<string, RSAParameters>();
 
-        if (document.RootElement.TryGetProperty("keys", out var published))
+        if (document["keys"] is { IsArray: true } published)
         {
-            foreach (var key in published.EnumerateArray())
+            foreach (var key in published.Items)
             {
                 if (Text(key, "kty") == "RSA" && Text(key, "kid") is { } kid && Text(key, "n") is { } n && Text(key, "e") is { } e)
                 {
@@ -187,10 +186,20 @@ public static class GitHubTokens
         }
     }
 
-    private static string Text(JsonElement json, string name)
-        => json.ValueKind == JsonValueKind.Object && json.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
+    private static JsonData Parse(byte[] json)
+    {
+        try
+        {
+            return Serializer.Json.Parse(json);
+        }
+        catch (Exception)
+        {
+            throw Refused("This is not a token GitHub issued.");
+        }
+    }
+
+    private static string Text(JsonData json, string name)
+        => json[name]?.AsString();
 
     private static ProviderException Refused(string message) => new(ResponseStatus.Unauthorized, message);
 }

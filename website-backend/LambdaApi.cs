@@ -4,7 +4,6 @@
 // browser that asked for it and is neither logged nor stored.
 
 using System.Net.Http;
-using System.Net.Http.Json;
 
 public record NewLambda(string PublicKey, bool AcceptedTerms);
 
@@ -12,7 +11,9 @@ public record KeyAnswer(string PublicKey, bool Valid, bool Available, string Rea
 
 public record CreatedLambda(string PublicKey, string PrivateKey, string Address, string Editor);
 
-public static class Platform
+public record CreateBody(string PublicKey, bool AcceptedTerms, string View);
+
+public static class LambdaApi
 {
     private const string Server = "https://genhttp.dev";
 
@@ -31,13 +32,13 @@ public static class Platform
 
         var answer = await Read(response);
 
-        var publicKey = answer.TryGetProperty("publicKey", out var k) ? k.GetString() : wanted;
+        var publicKey = answer["publicKey"] is { } k ? k.AsString() : wanted;
 
         return new KeyAnswer(
             publicKey,
-            answer.TryGetProperty("valid", out var valid) && valid.GetBoolean(),
-            answer.TryGetProperty("available", out var available) && available.GetBoolean(),
-            answer.TryGetProperty("reason", out var reason) ? reason.GetString() : null,
+            answer["valid"]?.AsBoolean() == true,
+            answer["available"]?.AsBoolean() == true,
+            answer["reason"]?.AsString(),
             $"https://{publicKey}.genhttp.run/");
     }
 
@@ -48,14 +49,11 @@ public static class Platform
             throw new ProviderException(ResponseStatus.BadRequest, "Accept the terms of GenHTTP Lambda to create a lambda.");
         }
 
-        var body = new Dictionary<string, object>
-        {
-            ["publicKey"] = string.IsNullOrWhiteSpace(request.PublicKey) ? null : request.PublicKey.Trim().ToLowerInvariant(),
-            ["acceptedTerms"] = true,
-            ["view"] = "Full"
-        };
+        var body = new CreateBody(string.IsNullOrWhiteSpace(request.PublicKey) ? null : request.PublicKey.Trim().ToLowerInvariant(), true, "Full");
 
-        using var response = await Client.PostAsJsonAsync("lambdas", body);
+        using var content = new StringContent(Serializer.Json.Serialize(body), Encoding.UTF8, "application/json");
+
+        using var response = await Client.PostAsync("lambdas", content);
 
         var created = await Read(response);
 
@@ -81,30 +79,30 @@ public static class Platform
 
     public static string EditorOf(string privateKey) => Server + "/editor/" + privateKey;
 
-    private static string Text(JsonElement json, string name)
-        => json.TryGetProperty(name, out var value) ? value.GetString() : null;
+    private static string Text(JsonData json, string name)
+        => json[name]?.AsString();
 
     /// <summary>
     /// The answer of the platform, or its complaint as ours.
     /// </summary>
-    private static async Task<JsonElement> Read(HttpResponseMessage response)
+    private static async Task<JsonData> Read(HttpResponseMessage response)
     {
         var text = await response.Content.ReadAsStringAsync();
 
-        JsonElement json;
+        JsonData json;
 
         try
         {
-            json = JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text).RootElement.Clone();
+            json = Serializer.Json.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text);
         }
-        catch (JsonException)
+        catch (Exception)
         {
             throw new ProviderException(ResponseStatus.BadGateway, "GenHTTP Lambda answered with something that is not JSON. Try again in a moment.");
         }
 
         if (!response.IsSuccessStatusCode)
         {
-            var message = json.ValueKind == JsonValueKind.Object && json.TryGetProperty("message", out var m) ? m.GetString() : response.ReasonPhrase;
+            var message = json["message"] is { } m ? m.AsString() : response.ReasonPhrase;
 
             var status = (int)response.StatusCode is >= 400 and < 500 ? (ResponseStatus)(int)response.StatusCode : ResponseStatus.BadGateway;
 
